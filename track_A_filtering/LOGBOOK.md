@@ -1,5 +1,4 @@
 # Track A + Agent Orchestrator  Decision Logbook
-
 Append-only. One entry per non-trivial decision.
 
 ---
