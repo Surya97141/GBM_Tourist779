@@ -14,7 +14,7 @@ def _read_secret(secrets, key: str):
         return None
 
 
-def resolve_api_base_url(secrets=None, environ: Mapping | None = None) -> str:
+def configured_api_base_url(secrets=None, environ: Mapping | None = None) -> str | None:
     environ = os.environ if environ is None else environ
     candidates = (
         _read_secret(secrets, API_BASE_URL_KEY) if secrets is not None else None,
@@ -23,7 +23,11 @@ def resolve_api_base_url(secrets=None, environ: Mapping | None = None) -> str:
     for value in candidates:
         if value and str(value).strip():
             return str(value).strip()
-    return DEFAULT_API_BASE_URL
+    return None
+
+
+def resolve_api_base_url(secrets=None, environ: Mapping | None = None) -> str:
+    return configured_api_base_url(secrets, environ) or DEFAULT_API_BASE_URL
 
 
 def recommend_endpoint(base_url: str) -> str:

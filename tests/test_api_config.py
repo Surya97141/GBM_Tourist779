@@ -2,6 +2,7 @@ import pytest
 
 from demo_ui.api_config import (
     DEFAULT_API_BASE_URL,
+    configured_api_base_url,
     recommend_endpoint,
     resolve_api_base_url,
 )
@@ -66,3 +67,13 @@ def test_recommend_endpoint_keeps_base_path():
 
 def test_local_default_endpoint():
     assert recommend_endpoint(DEFAULT_API_BASE_URL) == "http://127.0.0.1:8000/recommend"
+
+
+def test_configured_url_is_none_when_nothing_set():
+    assert configured_api_base_url(MissingSecretsFile(), {}) is None
+    assert configured_api_base_url({"API_BASE_URL": " "}, {"API_BASE_URL": ""}) is None
+
+
+def test_configured_url_uses_same_precedence():
+    assert configured_api_base_url({"API_BASE_URL": SECRET_URL}, {"API_BASE_URL": ENV_URL}) == SECRET_URL
+    assert configured_api_base_url({}, {"API_BASE_URL": ENV_URL}) == ENV_URL
