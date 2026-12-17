@@ -1,26 +1,24 @@
-"""Streamlit front end for the /recommend endpoint. Pure HTTP client -
-talks to the already-running orchestrator over a real request, exactly
-the way curl already does, and never imports anything from the backend.
-This exists to make the same pipeline nicer to look at for a demo; it
-changes nothing about how the pipeline itself behaves.
-
-Run with the backend (agent_orchestrator/app.py) already running:
-    streamlit run demo_ui/app.py
-"""
+"""Streamlit crowd check: runs the pipeline in-process, or calls a remote API when API_BASE_URL is set."""
 
 import json
+import sys
 from pathlib import Path
 
 import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+from api_config import configured_api_base_url, recommend_endpoint
 from weather import get_weather
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv(REPO_ROOT / ".env")
 
-RECOMMEND_ENDPOINT = "http://127.0.0.1:8000/recommend"
+API_BASE_URL = configured_api_base_url(st.secrets)
+RECOMMEND_ENDPOINT = recommend_endpoint(API_BASE_URL) if API_BASE_URL else None
 
 DEMO_DESTINATIONS = [
     ("dest_001", "Amber Fort"),
@@ -42,7 +40,7 @@ def load_destination_coordinates():
 SUBMIT_TIMEOUT_SECONDS = 15
 
 
-def submit_photo(uploaded_file, destination_id):
+def submit_photo_remote(uploaded_file, destination_id):
     try:
         response = requests.post(
             RECOMMEND_ENDPOINT,
@@ -63,6 +61,31 @@ def submit_photo(uploaded_file, destination_id):
         return {"status": "error", "message": str(e)}
 
 
+@st.cache_resource(show_spinner="Loading crowd detection model...")
+def load_local_pipeline():
+    from agent_orchestrator.local_track_b_client import LocalTrackBClient
+    from agent_orchestrator.track_c_client import GroqTrackCClient
+    from track_B_CV.detector import load_model
+
+    return LocalTrackBClient(load_model()), GroqTrackCClient()
+
+
+def submit_photo_local(uploaded_file, destination_id):
+    try:
+        from agent_orchestrator.orchestrator import recommend_from_photo
+
+        track_b_client, track_c_client = load_local_pipeline()
+        return recommend_from_photo(destination_id, uploaded_file.getvalue(), track_b_client, track_c_client)
+    except Exception as e:
+        return {"status": "error", "message": f"Recommendation pipeline failed: {e}"}
+
+
+def submit_photo(uploaded_file, destination_id):
+    if RECOMMEND_ENDPOINT:
+        return submit_photo_remote(uploaded_file, destination_id)
+    return submit_photo_local(uploaded_file, destination_id)
+
+
 def render_recommendation_card(rec):
     with st.container(border=True):
         st.markdown(f"**{rec['name']}**")
@@ -73,7 +96,7 @@ def render_recommendation_card(rec):
 def render_response(response):
     status = response.get("status")
 
-    if status == "error":
+    if status in ("error", "invalid_request"):
         st.error(response["message"])
         return
 
@@ -119,7 +142,10 @@ def render_response(response):
 
 
 st.title("Crowd Check Demo")
-st.caption("Uploads a photo to the real recommendation pipeline running at " + RECOMMEND_ENDPOINT)
+if RECOMMEND_ENDPOINT:
+    st.caption("Sends the photo to the recommendation API at " + RECOMMEND_ENDPOINT)
+else:
+    st.caption("Runs crowd detection and recommendations in this app.")
 
 destination_names = [name for _, name in DEMO_DESTINATIONS]
 destination_lookup = {name: dest_id for dest_id, name in DEMO_DESTINATIONS}

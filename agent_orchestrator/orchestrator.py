@@ -20,6 +20,7 @@ from agent_orchestrator.config import (
     EQUAL_RANK_CANDIDATE_THRESHOLD,
     EQUAL_RANK_SCORE_MARGIN,
     LOW_CONFIDENCE_THRESHOLD,
+    MAX_UPLOAD_BYTES,
     RADIUS_KM_DEFAULT,
     RADIUS_KM_WIDENED,
 )
@@ -267,6 +268,34 @@ def orchestrate(
         "radius_expanded": radius_result["radius_expanded"],
         "recommendations": explained,
     }
+
+
+def recommend_from_photo(
+    destination_id: str,
+    image_bytes: bytes,
+    track_b_client: TrackBClient,
+    track_c_client: TrackCClient,
+    user_preference: str | None = None,
+) -> dict:
+    if not destination_id.strip():
+        return {"status": "invalid_request", "message": "destination_id is required"}
+    if not image_bytes:
+        return {"status": "invalid_request", "message": "uploaded file is empty"}
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        return {"status": "invalid_request", "message": "uploaded file is too large"}
+
+    staleness = check_staleness(destination_id, track_b_client)
+    fresh_reading = None
+    if staleness["needs_remeasure"]:
+        fresh_reading = track_b_client.detect(image_bytes, destination_id)
+
+    return orchestrate(
+        destination_id,
+        track_b_client,
+        track_c_client,
+        fresh_reading=fresh_reading,
+        user_preference=user_preference,
+    )
 
 
 if __name__ == "__main__":

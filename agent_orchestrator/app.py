@@ -16,7 +16,7 @@ load_dotenv(REPO_ROOT / ".env")
 
 from fastapi import FastAPI, File, Form, UploadFile
 
-from agent_orchestrator.orchestrator import check_staleness, orchestrate
+from agent_orchestrator.orchestrator import recommend_from_photo
 from agent_orchestrator.track_b_client import HttpTrackBClient
 from agent_orchestrator.track_c_client import GroqTrackCClient
 
@@ -24,8 +24,6 @@ app = FastAPI(title="Tourist Crowd Recommendation Service")
 
 track_b_client = HttpTrackBClient()
 track_c_client = GroqTrackCClient()
-
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 @app.get("/")
@@ -39,29 +37,15 @@ async def recommend(
     file: UploadFile = File(...),
     preference: str | None = Form(None),
 ):
-    if not destination_id.strip():
-        return {"status": "invalid_request", "message": "destination_id is required"}
-
     if not (file.content_type or "").startswith("image/"):
         return {"status": "invalid_request", "message": "file must be an image"}
 
     image_bytes = await file.read()
 
-    if not image_bytes:
-        return {"status": "invalid_request", "message": "uploaded file is empty"}
-
-    if len(image_bytes) > MAX_UPLOAD_BYTES:
-        return {"status": "invalid_request", "message": "uploaded file is too large"}
-
-    staleness = check_staleness(destination_id, track_b_client)
-    fresh_reading = None
-    if staleness["needs_remeasure"]:
-        fresh_reading = track_b_client.detect(image_bytes, destination_id)
-
-    return orchestrate(
+    return recommend_from_photo(
         destination_id,
+        image_bytes,
         track_b_client,
         track_c_client,
-        fresh_reading=fresh_reading,
         user_preference=preference,
     )
