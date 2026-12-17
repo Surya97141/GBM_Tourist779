@@ -1,0 +1,23 @@
+# API runtime only. ultralytics is installed separately with --no-deps (see render.yaml) so it cannot pull in GUI opencv-python.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0+cpu
+torchvision==0.28.0+cpu
+fastapi==0.141.1
+uvicorn==0.52.3
+python-multipart==0.0.32
+httpx==0.28.1
+opencv-python-headless==5.0.0.93
+pillow==12.3.0
+numpy==2.5.2
+faiss-cpu==1.15.0
+groq==1.6.0
+python-dotenv==1.2.3
+filelock==4.6.1
+matplotlib==3.11.2
+nvidia-ml-py==13.620.70
+polars==2.2.0
+psutil==7.2.2
+PyYAML==6.0.5
+requests==2.34.2
+ultralytics-platform==0.2.10
+ultralytics-thop==2.2.5

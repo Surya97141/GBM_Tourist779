@@ -17,7 +17,8 @@ from ultralytics import YOLO
 from shared.barrier_store import barrier_store
 
 app = FastAPI(title=" ML Service - Track A & B")
-model = YOLO("yolov8n_best.pt")
+MODEL_PATH = Path(__file__).resolve().parent / "yolov8n_best.pt"
+model = YOLO(str(MODEL_PATH))
 
 
 def preprocess_image(image_bytes: bytes) -> np.ndarray:

@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: tourist-crowd-api
+    runtime: python
+    buildCommand: pip install -r requirements-render.txt && pip install --no-deps ultralytics==8.4.120
+    startCommand: uvicorn agent_orchestrator.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: GROQ_API_KEY
+        sync: false

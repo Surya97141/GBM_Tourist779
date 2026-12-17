@@ -15,12 +15,13 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+from api_config import recommend_endpoint, resolve_api_base_url
 from weather import get_weather
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-RECOMMEND_ENDPOINT = "http://127.0.0.1:8000/recommend"
+RECOMMEND_ENDPOINT = recommend_endpoint(resolve_api_base_url(st.secrets))
 
 DEMO_DESTINATIONS = [
     ("dest_001", "Amber Fort"),
