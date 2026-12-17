@@ -138,6 +138,13 @@ model_training/       training history, model comparison, a reproducible demo ru
 tests/                pytest suite
 ```
 
+## Team
+
+- **Surya** ([@Surya97141](https://github.com/Surya97141)): Track A (recommendations) and
+  the orchestrator
+- **Himanshi**: Track B (crowd detection)
+- **Devansh**: Track C (explanations)
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
