@@ -5,9 +5,10 @@ __pycache__/
 .pytest_cache/
 venv/
 
-README.md
-LOGBOOK.md
 
 model_training/.train_run/
 model_training/.model_cache/
 model_training/.train_test/
+# Obsidian vaults
+.obsidian/
+GBMsih/

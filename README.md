@@ -1,47 +1,89 @@
-# Tourist Crowd Detection & Alternative Recommendation System
+# Tourist Crowd Detection & Alternative Recommendation
 
-A photo-driven prototype for helping visitors in Jaipur find alternatives when a destination appears crowded. The system combines computer-vision crowd estimation, destination filtering/retrieval, and natural-language explanations in one recommendation flow.
+Popular places in Jaipur get packed, and when you arrive at a crowded fort or bazaar the
+choice is usually to queue or give up. This project takes a photo of the place, counts
+the people in it with a YOLO model, and if it's busy, suggests similar places nearby
+that aren't, with a short note on why each one is worth a look.
+
+**Live demo:** <https://gbmtourist779-csq83mkesmhakcbjudgide.streamlit.app/>
+
+## Using the demo
+
+Pick a destination, upload a photo of it (JPG or PNG), and click **Check crowd & get
+alternatives**. The first request after the app wakes up takes a few extra seconds while
+the model loads.
+
+**About the dropdown:** the destination list is hardcoded to five places (Amber Fort,
+Jaigarh Fort, Hawa Mahal, Johari Bazaar and Birla Mandir, in `DEMO_DESTINATIONS` in
+`demo_ui/app.py`). The alternatives are still chosen from all 21 places in
+`track_A_filtering/destinations.json`. To offer another place in the dropdown, add its id
+and name to that list.
+
+Crowd readings are kept for 30 minutes per destination, so a second photo of the same
+place within that time reuses the first reading instead of being analysed again.
 
 ## How it works
 
-1. A visitor selects a destination and uploads a photo in the Streamlit interface.
-2. The orchestrator checks whether the saved crowd reading is stale and, when needed, calls the YOLO-based crowd detector. It runs inside the Streamlit app by default, or in the FastAPI service when `API_BASE_URL` is set.
-3. The recommendation component searches nearby destinations using the project's curated destination data and vector index.
-4. An explanation is generated with the optional Groq API; a rule-based explanation is used when Groq is unavailable.
+The work is split into three tracks, with an orchestrator that decides what to call and
+when.
 
-The Streamlit photo-upload flow does **not** require a webcam, locally or when hosted. The OpenCV camera overlay (`track_B_CV/live_demo.py`) is a local-only demonstration script and is not part of the hosted flow.
+- **Track B, crowd detection** (`track_B_CV/`): a YOLOv8n model fine-tuned on
+  person-only data counts people in the photo (confidence threshold 0.35). Dark photos get
+  a contrast boost (CLAHE) first. The count becomes a level: LOW (up to 5), MEDIUM (up to
+  15), HIGH (up to 35) or VERY_HIGH.
+- **Orchestrator** (`agent_orchestrator/`): if the level is LOW or MEDIUM, the place is
+  fine and that's the answer. If it's HIGH or VERY_HIGH, it asks Track A for
+  alternatives. If the detections are too uncertain (average confidence below 0.4), it asks
+  for another photo instead of guessing.
+- **Track A, recommendations** (`track_A_filtering/`): each place's description is
+  embedded with `all-MiniLM-L6-v2` and stored in a FAISS index. Candidates are the most
+  similar places within 20 km (widened once to 40 km if nothing turns up), skipping any
+  that are crowded themselves. They're ranked by 70% similarity and 30% closeness, and
+  the top three are returned.
+- **Track C, explanations** (`track_C_NLP/`): one sentence per suggestion. With a Groq
+  API key it uses `llama-3.1-8b-instant`; without one, or if the call fails, it falls back
+  to built-in templates, so a missing key never breaks a recommendation.
 
-## Run locally
+Design decisions and their trade-offs are written up in
+[track_A_filtering/LOGBOOK.md](track_A_filtering/LOGBOOK.md).
 
-Run these commands from the repository root. The model and Python dependencies take time and disk space to install.
+### The detection model
 
-### Single app (no API server)
+`track_B_CV/yolov8n_best.pt` started from COCO-pretrained YOLOv8n and was fine-tuned for
+100 epochs at 640 px. Its training log reports precision 0.81, recall 0.64 and mAP50 0.74
+on its validation set. `model_training/` has the scripts that pull those numbers out of
+the checkpoint, a speed comparison of YOLOv8n/s/m on CPU (the nano model was about 1 s
+per image, the medium one about 3.5 s), and a short
+reproducible training run on Ultralytics' coco128 sample set.
+
+## Running it locally
+
+From the repository root:
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r demo_ui/requirements.txt
 streamlit run demo_ui/app.py
 ```
 
-Open the address Streamlit prints (normally `http://localhost:8501`). The app loads the YOLO model once per process on the first submit, then runs detection, recommendations and explanations in the same process.
+This runs everything in the Streamlit process. On Python 3.12 / Linux x86_64 it installs
+the CPU-only PyTorch wheels; elsewhere it gets the regular (larger) build. OpenCV needs
+`libgl1` and `libglib2.0-0` on Debian/Ubuntu (listed in `packages.txt`).
 
-`demo_ui/requirements.txt` installs CPU-only `torch`/`torchvision` wheels on Python 3.12, Linux x86_64. On other Python versions or platforms it installs `torch==2.13.0`/`torchvision==0.28.0` from PyPI, which on Linux is the larger CUDA build. It also installs `opencv-python` (required by Ultralytics), which needs the system libraries listed in `packages.txt` (`libgl1`, `libglib2.0-0` on Debian/Ubuntu).
-
-### API and UI as separate processes
+To run the API and the UI separately instead:
 
 ```bash
 pip install -r requirements.txt streamlit==1.61.1
-uvicorn agent_orchestrator.app:app --reload                  # terminal 1
-API_BASE_URL=http://127.0.0.1:8000 streamlit run demo_ui/app.py  # terminal 2
+uvicorn agent_orchestrator.app:app --reload                       # terminal 1
+API_BASE_URL=http://127.0.0.1:8000 streamlit run demo_ui/app.py   # terminal 2
 ```
 
-The app calls a remote API only when `API_BASE_URL` is set, read first from the Streamlit secret and then from the environment variable. When it is unset or blank, the app runs the pipeline in-process. It appends `/recommend` itself; a value that already ends in `/recommend` is not doubled.
+Optional keys:
 
-### Optional keys
-
-- Set `GROQ_API_KEY` in `.env` (copy `.env.example`) to enable LLM-generated explanations. Without it, the rule-based explanation is used.
-- Set `OPENWEATHER_API_KEY` in `demo_ui/.env` (copy `demo_ui/.env.example`) to show weather. Weather is optional.
+- `GROQ_API_KEY` in `.env` (copy `.env.example`) for LLM-written explanations.
+- `OPENWEATHER_API_KEY` in `demo_ui/.env` (copy `demo_ui/.env.example`) to show the
+  weather next to the destination.
 
 ## Tests
 
@@ -50,89 +92,59 @@ pip install -r requirements.txt streamlit==1.61.1
 pytest tests/
 ```
 
-`tests/test_streamlit_app.py` drives `demo_ui/app.py` with Streamlit's `AppTest` (upload, submit, rendered result) and is skipped if Streamlit is not installed.
+The tests cover the API, the orchestrator's decisions, recommendations, explanations,
+the crowd-reading store and the Streamlit app itself (through Streamlit's `AppTest`).
 
 ## Deployment
 
-Two hosted setups are supported. The single Streamlit app needs no backend service; the Render setup runs the API separately.
+**Streamlit Community Cloud (what the live demo uses):** main file `demo_ui/app.py`,
+Python 3.12 under Advanced settings (other versions fall back to the large PyTorch
+build). Community Cloud picks up `demo_ui/requirements.txt` and the system packages in
+`packages.txt`. Add `GROQ_API_KEY` and `OPENWEATHER_API_KEY` as secrets if you want them,
+and leave `API_BASE_URL` unset.
 
-### Option 1: single app on Streamlit Community Cloud
+**Render API + Streamlit UI:** `render.yaml` defines the API as a Render web service
+(`requirements-render.txt`, CPU-only torch, headless OpenCV). Point the Streamlit app at
+it with the secret `API_BASE_URL = "https://<service>.onrender.com"`. Choose an instance
+with at least 1 GB of memory.
 
-Files Community Cloud uses:
-
-- `demo_ui/requirements.txt`: Community Cloud looks for a dependency file in the entrypoint's directory before the repository root, so this file is used instead of the root `requirements.txt`. It pins CPU-only `torch`/`torchvision` wheels for Python 3.12 by direct URL, which works with both uv and pip; an `--extra-index-url` would make uv take packages such as `requests` from the PyTorch index, where the pinned versions are missing.
-- `packages.txt` (repository root): `libgl1` and `libglib2.0-0`, needed by `opencv-python`, which Ultralytics installs.
-
-Steps:
-
-1. Push the repository to GitHub.
-2. In Community Cloud, create an app from the repository with main file path `demo_ui/app.py`.
-3. Under **Advanced settings**, select Python **3.12**; other versions fall back to the PyPI `torch` build. Changing the Python version later requires deleting and redeploying the app.
-4. Optionally add secrets (TOML). Root-level secrets are also exposed as environment variables, which is how the Groq and weather code read them:
-
-   ```toml
-   GROQ_API_KEY = "<optional>"
-   OPENWEATHER_API_KEY = "<optional>"
-   ```
-
-   Do not set `API_BASE_URL` for this setup; setting it switches the app to calling a remote API.
-5. Deploy, select a destination, upload a JPG/PNG photo, and submit. The first submit after a start loads the model.
-
-Community Cloud limits, from Streamlit's documentation ([manage your app](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app), stated "as of February 2024" and "may change at any time without notice"): about 690 MB minimum to 2.7 GB maximum memory, 0.078 to 2 CPU cores, up to 50 GB storage. Apps with no traffic for 12 hours go to sleep. Apps that exceed their limits may be throttled or stop working. Other sources: [app dependencies](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies), [file organization](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization), [secrets](https://docs.streamlit.io/develop/concepts/connections/secrets-management), [Python version](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy).
-
-Tested locally, not on Community Cloud: in a `python:3.12-slim-bullseye` container (Python 3.12.11, Debian 11), `uv pip install -r demo_ui/requirements.txt` succeeded with the CPU-only torch wheels (1.7 GB of site-packages). `cv2` failed to import (`libxcb.so.1` missing) until the `packages.txt` packages were installed. The Streamlit server answered its health check. One 1920x1080 photo submitted through `demo_ui/app.py` with Streamlit's `AppTest` took 12.6 s including the first model load and peaked at 466 MiB. This was one process running the app script, not a live server with browser sessions. The idle Streamlit server measured 59 MiB before any session. That fits the documented 690 MB minimum, with little room for larger photos or several concurrent users.
-
-### Option 2: Render API with a Streamlit UI
-
-`render.yaml` at the repository root defines one Python web service:
-
-- build: `pip install -r requirements-render.txt && pip install --no-deps ultralytics==8.4.120`, from the repository root
-- start: `uvicorn agent_orchestrator.app:app --host 0.0.0.0 --port $PORT`
-- health check: `GET /`
-- `PYTHON_VERSION=3.12.3`
-
-`requirements-render.txt` holds only what the API imports at runtime: CPU-only `torch`/`torchvision` from the PyTorch CPU index, `opencv-python-headless`, and Ultralytics' other dependencies, pinned. Ultralytics is installed with `--no-deps` so it cannot pull in the GUI `opencv-python`. This build was run in the `python:3.12.3-slim` container (Debian 12, no `libGL`), not on Render: it installed with exit code 0, the test suite passed, and the API answered `GET /` and a real image `POST /recommend` with HTTP 200. `pip check` reports `ultralytics 8.4.120 requires opencv-python, which is not installed`; this is expected. API memory in that container: 340 MiB after startup, 464 MiB peak after one `/recommend` request, so a 512 MB instance has almost no headroom.
-
-`render.yaml` sets no `plan`. Choose the instance type yourself and check what Render preselects.
-
-Steps:
-
-1. In Render, choose **New > Blueprint**, select the repository, pick an instance type with at least 1 GB, and apply `render.yaml`.
-2. When prompted, enter `GROQ_API_KEY`, or leave it empty to use rule-based explanations.
-3. Confirm `https://<service-name>.onrender.com/` returns `{"status": "running", ...}`.
-4. Deploy the Streamlit app as in Option 1, and add the secret `API_BASE_URL = "https://<service-name>.onrender.com"`. The UI still installs the full `demo_ui/requirements.txt`, including torch, even though it only makes HTTP calls in this setup.
-
-### Settings
-
-| Where | Name | Required | Purpose |
-| --- | --- | --- | --- |
-| Streamlit | `GROQ_API_KEY` | No | Option 1: LLM explanations; rule-based text without it |
-| Streamlit | `OPENWEATHER_API_KEY` | No | Weather caption next to the destination |
-| Streamlit | `API_BASE_URL` | Option 2 only | Public HTTPS base URL of the Render service |
-| Render | `GROQ_API_KEY` | No | Option 2: LLM explanations |
-| Render | `PYTHON_VERSION` | Set in `render.yaml` | Python runtime for the build |
-
-Do not commit `.env` files or `secrets.toml`; enter values in the Streamlit and Render dashboards.
-
-### Resource limitations
-
-- **Memory:** detection, retrieval and explanation share one process with torch, Ultralytics YOLO and FAISS. Measured peaks for one uploaded image are listed under each option above; larger photos and concurrent users use more. All Community Cloud sessions share one app process and one cached model.
-- **Model loading:** the first submit after a start or sleep loads the model before running detection.
-- **Concurrency:** in the single app, detections run one at a time on the shared model, so simultaneous users wait for each other.
-- **System packages:** `packages.txt` installation was tested only in a Debian 11 container, where the `bullseye-security` source returned 404 and had to be disabled. If apt fails on Community Cloud, `import cv2` fails and every submit shows a `libxcb`/`libGL` error.
-- **State:** crowd readings live in process memory. They reset when the app or service restarts and are shared by every user of that process.
-- **Render dependency drift:** `requirements-render.txt` pins direct dependencies only. When upgrading `ultralytics`, update its dependency list there and keep `opencv-python` out.
-- **Render cold starts:** if the chosen instance type sleeps when idle, the Option 2 UI's 15-second timeout can expire on the first request; retry once the health check responds.
-
-## Repository map
-
-- `agent_orchestrator/` — API and coordination of detection, recommendation, and explanation
-- `track_A_filtering/` — destination data and recommendation retrieval
-- `track_B_CV/` — YOLO-based crowd detection API and local camera demo
-- `track_C_NLP/` — recommendation explanation logic
-- `demo_ui/` — Streamlit photo-upload app (in-process pipeline or remote API client)
-- `tests/` — API, orchestration, recommendation and Streamlit app tests
+Measured locally in a container with one 1920×1080 photo: the single app peaked at about
+470 MB including the first model load, and the API at about 460 MB. That fits Community
+Cloud's free tier but leaves little room for several users at once.
 
 ## Limitations
 
-Crowd levels are inferred from the submitted image and configured thresholds; this is not a live sensor feed or a guarantee of current conditions at a destination. Treat recommendations as decision support, and verify conditions before travelling.
+- The crowd level comes from one photo and fixed thresholds. It isn't a live feed, so
+  check conditions before you travel.
+- Crowd readings live in memory: they're shared by everyone using the app and reset when
+  it restarts.
+- People counting with YOLO misses people in dense or far-away crowds, so very busy
+  photos are likely undercounted.
+- Two orchestrator outcomes, "send another photo" (low confidence) and "which do you
+  prefer?" (near-tied suggestions), aren't handled by the demo UI yet; they show up as
+  raw JSON.
+- The catalogue is 21 places in one city, and some coordinates are approximate.
+
+## Repository layout
+
+```
+agent_orchestrator/   FastAPI app and the decision logic tying the tracks together
+track_A_filtering/    destination data, embeddings, FAISS index, recommendations
+track_B_CV/           YOLO crowd detection (API, model, local webcam demo)
+track_C_NLP/          rule-based explanations
+shared/               the in-memory crowd-reading store
+demo_ui/              Streamlit app
+model_training/       training history, model comparison, a reproducible demo run
+tests/                pytest suite
+```
+
+## Team
+
+- **Surya** ([@Surya97141](https://github.com/Surya97141)): Track A (recommendations) and
+  the orchestrator
+- **Himanshi**: Track B (crowd detection)
+- **Devansh**: Track C (explanations)
+
+## License
+
+MIT. See [LICENSE](LICENSE).
